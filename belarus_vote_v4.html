@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>🇧🇾 Беларусь · Голосование</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Nunito:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -1494,19 +1495,28 @@ const SUPABASE_ANON_KEY = 'sb_publishable_hRC6hr4Y4QTHLkgciqA2og_ilhwnQ1m';
 let userId, userName = 'Гость';
 
 (function initUser() {
-  if (window.Telegram?.WebApp?.initDataUnsafe?.user) {
-    const u = Telegram.WebApp.initDataUnsafe.user;
-    userId   = 'tg_' + u.id;
-    userName = u.first_name + (u.last_name ? ' ' + u.last_name : '');
+  // Telegram Mini App
+  if (window.Telegram?.WebApp) {
+    Telegram.WebApp.ready();
     Telegram.WebApp.expand();
-  } else {
-    userId = localStorage.getItem('belarus_uid')
-      || (() => { const id = 'w_' + Math.random().toString(36).slice(2,9); localStorage.setItem('belarus_uid', id); return id; })();
-    const saved = localStorage.getItem('belarus_uname');
-    if (saved) userName = saved;
-    else setTimeout(() => { document.getElementById('nameModal').style.display='flex'; document.getElementById('nameInput').focus(); }, 700);
+    const u = Telegram.WebApp.initDataUnsafe?.user;
+    if (u?.id) {
+      userId   = 'tg_' + u.id;
+      userName = u.first_name + (u.last_name ? ' ' + u.last_name : '');
+      document.getElementById('userLabel').textContent = userName;
+      return;
+    }
   }
-  document.getElementById('userLabel').textContent = userName;
+  // Веб-браузер
+  userId = localStorage.getItem('belarus_uid')
+    || (() => { const id = 'w_' + Math.random().toString(36).slice(2,9); localStorage.setItem('belarus_uid', id); return id; })();
+  const saved = localStorage.getItem('belarus_uname');
+  if (saved) {
+    userName = saved;
+    document.getElementById('userLabel').textContent = userName;
+  } else {
+    setTimeout(() => { document.getElementById('nameModal').style.display='flex'; document.getElementById('nameInput').focus(); }, 700);
+  }
 })();
 
 window.confirmName = function() {
@@ -1532,23 +1542,32 @@ let allVotes = {};
 // ── Supabase REST + Realtime (без npm) ──────────
 const SB = {
   headers: {
+    'apikey': SUPABASE_ANON_KEY,
     'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
-    'Content-Type': 'application/json',
-    'Prefer': 'return=minimal'
+    'Content-Type': 'application/json'
   },
   url: (path) => SUPABASE_URL + '/rest/v1/' + path,
 
   async upsert(table, row) {
+    // Сначала пробуем UPDATE, если нет строки — INSERT
     const r = await fetch(SB.url(table), {
       method: 'POST',
-      headers: { ...SB.headers, 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+      headers: {
+        ...SB.headers,
+        'Prefer': 'resolution=merge-duplicates,return=minimal'
+      },
       body: JSON.stringify(row)
     });
-    if (!r.ok) console.error('SB upsert error', await r.text());
+    if (!r.ok) {
+      const err = await r.text();
+      console.error('SB upsert error', r.status, err);
+    }
   },
 
   async select(table, filter = '') {
-    const r = await fetch(SB.url(table + (filter ? '?' + filter : '')), { headers: SB.headers });
+    const r = await fetch(SB.url(table + (filter ? '?' + filter : '')), {
+      headers: SB.headers
+    });
     if (!r.ok) { console.error('SB select error', await r.text()); return []; }
     return r.json();
   },
@@ -1589,6 +1608,8 @@ const SB = {
 
 // ── Сохранить голоса ────────────────────────────
 async function saveVotes() {
+  if (!userId) { console.warn('saveVotes: userId not set yet'); return; }
+  console.log('Saving votes for', userId, userName, votes);
   await SB.upsert('votes', {
     user_id: userId,
     name: userName,
